@@ -9,9 +9,8 @@
 
 - GitHub 用户名：`slin970213-lang`
 - GitHub 主页：<https://github.com/slin970213-lang>
-- 推荐仓库名：`expense-budget`（是否已有私有仓库尚待登录后确认）
-- 创建后的仓库地址：`https://github.com/slin970213-lang/expense-budget`
-- GitHub Pages 手机地址（部署后）：`https://slin970213-lang.github.io/expense-budget/`
+- 公开仓库：<https://github.com/slin970213-lang/expense-budget>
+- GitHub Pages 手机地址（已上线）：<https://slin970213-lang.github.io/expense-budget/>
 
 ## 手机怎么使用
 

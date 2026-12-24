@@ -1,0 +1,37 @@
+{
+  "pages": [
+    "pages/home/home",
+    "pages/records/records",
+    "pages/budgets/budgets",
+    "pages/record/record"
+  ],
+  "window": {
+    "navigationBarTitleText": "收支预算本",
+    "navigationBarBackgroundColor": "#F4F7F5",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F4F7F5",
+    "backgroundTextStyle": "dark"
+  },
+  "tabBar": {
+    "color": "#8A9692",
+    "selectedColor": "#1F6A57",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/home/home",
+        "text": "预算看板"
+      },
+      {
+        "pagePath": "pages/records/records",
+        "text": "收支明细"
+      },
+      {
+        "pagePath": "pages/budgets/budgets",
+        "text": "额度设置"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

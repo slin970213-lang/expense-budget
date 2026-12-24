@@ -1,0 +1,77 @@
+page {
+  min-height: 100%;
+  background: #F4F7F5;
+  color: #17332C;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-size: 28rpx;
+}
+
+view,
+text,
+input,
+textarea,
+button,
+picker {
+  box-sizing: border-box;
+}
+
+button {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: inherit;
+  color: inherit;
+}
+
+button::after {
+  border: 0;
+}
+
+.page-shell {
+  min-height: 100vh;
+  padding: 28rpx 28rpx 180rpx;
+}
+
+.surface-card {
+  background: #FFFFFF;
+  border: 1rpx solid rgba(25, 68, 57, 0.06);
+  border-radius: 32rpx;
+  box-shadow: 0 14rpx 40rpx rgba(24, 63, 53, 0.06);
+}
+
+.section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 40rpx 4rpx 20rpx;
+}
+
+.section-title {
+  color: #17332C;
+  font-size: 34rpx;
+  font-weight: 700;
+  letter-spacing: 1rpx;
+}
+
+.section-caption {
+  margin-top: 6rpx;
+  color: #899691;
+  font-size: 23rpx;
+}
+
+.section-link {
+  padding: 10rpx 0 8rpx 24rpx;
+  color: #1F6A57;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.money-number {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -1rpx;
+}
+
+.safe-bottom {
+  padding-bottom: calc(32rpx + env(safe-area-inset-bottom));
+}

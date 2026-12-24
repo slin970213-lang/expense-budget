@@ -1,0 +1,129 @@
+<view class="page-shell home-page">
+  <view class="topline">
+    <view>
+      <text class="eyebrow">PERSONAL BUDGET</text>
+      <view class="page-title">我的收支预算</view>
+    </view>
+    <view class="month-switcher">
+      <button class="month-arrow" data-offset="-1" bindtap="changeMonth" aria-label="上个月">‹</button>
+      <text class="month-text">{{monthLabel}}</text>
+      <button
+        class="month-arrow {{canGoNext ? '' : 'is-disabled'}}"
+        data-offset="1"
+        bindtap="changeMonth"
+        aria-label="下个月"
+      >›</button>
+    </view>
+  </view>
+
+  <view class="hero-card">
+    <view class="hero-orb hero-orb-one"></view>
+    <view class="hero-orb hero-orb-two"></view>
+    <view class="hero-content">
+      <text class="hero-label">本月结余</text>
+      <view class="hero-amount money-number">{{summary.balanceText}}</view>
+      <view class="hero-stats">
+        <view class="hero-stat">
+          <view class="stat-dot income-dot"></view>
+          <view>
+            <text class="hero-stat-label">本月收入</text>
+            <view class="hero-stat-value money-number">{{summary.incomeText}}</view>
+          </view>
+        </view>
+        <view class="hero-stat">
+          <view class="stat-dot expense-dot"></view>
+          <view>
+            <text class="hero-stat-label">本月支出</text>
+            <view class="hero-stat-value money-number">{{summary.expenseText}}</view>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="budget-overview surface-card {{summary.isOverBudget ? 'overview-over' : ''}}">
+    <view>
+      <text class="overview-label">总预算剩余</text>
+      <view wx:if="{{summary.hasBudget}}" class="overview-value money-number">
+        {{summary.totalRemainingText}}
+      </view>
+      <view wx:else class="overview-empty">还没有设置支出额度</view>
+    </view>
+    <button class="overview-action" bindtap="goBudgets">
+      {{summary.hasBudget ? '调整额度' : '去设置'}}
+    </button>
+  </view>
+
+  <view class="section-heading">
+    <view>
+      <view class="section-title">支出板块</view>
+      <view class="section-caption">每一块额度，都清楚还剩多少</view>
+    </view>
+    <button class="section-link" bindtap="goBudgets">管理额度</button>
+  </view>
+
+  <view class="module-list">
+    <view
+      wx:for="{{modules}}"
+      wx:key="key"
+      class="module-card surface-card tone-{{item.tone}} {{item.isOver ? 'module-over' : ''}}"
+      data-type="expense"
+      data-category="{{item.key}}"
+      bindtap="addRecord"
+    >
+      <view class="module-accent"></view>
+      <view class="module-top">
+        <view class="module-identity">
+          <view class="module-icon">{{item.icon}}</view>
+          <view>
+            <view class="module-name">{{item.label}}</view>
+            <view class="module-caption">{{item.description}}</view>
+          </view>
+        </view>
+        <view class="module-rate">{{item.progressText}}</view>
+      </view>
+
+      <view class="module-main">
+        <view>
+          <text class="module-state-label">{{item.hasBudget ? '额度状态' : '当前额度'}}</text>
+          <view class="module-state-value money-number">{{item.stateText}}</view>
+        </view>
+        <view class="module-add">{{item.actionText}} <text class="module-add-arrow">→</text></view>
+      </view>
+
+      <view class="progress-track">
+        <view class="progress-fill" style="width: {{item.progress}}%;"></view>
+      </view>
+
+      <view class="module-meta">
+        <text>已用 {{item.spentText}}</text>
+        <text>额度 {{item.budgetText}}</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="section-heading">
+    <view>
+      <view class="section-title">快捷记录</view>
+      <view class="section-caption">收入、支出，随手记清楚</view>
+    </view>
+    <button class="section-link" bindtap="goRecords">看明细</button>
+  </view>
+
+  <view class="quick-grid">
+    <button class="quick-card expense-quick" data-type="expense" bindtap="addRecord">
+      <view class="quick-icon">−</view>
+      <view>
+        <view class="quick-title">记一笔支出</view>
+        <view class="quick-caption">同步扣减模块额度</view>
+      </view>
+    </button>
+    <button class="quick-card income-quick" data-type="income" bindtap="addRecord">
+      <view class="quick-icon">＋</view>
+      <view>
+        <view class="quick-title">记一笔收入</view>
+        <view class="quick-caption">汇总本月实际收入</view>
+      </view>
+    </button>
+  </view>
+</view>

@@ -1,0 +1,69 @@
+<view class="page-shell budgets-page">
+  <view class="budget-header">
+    <text class="eyebrow">MONTHLY LIMITS</text>
+    <view class="page-title">给每类支出划一条线</view>
+    <view class="header-caption">额度按自然月生效，未用完不会自动结转到下个月。</view>
+  </view>
+
+  <view class="rule-card">
+    <view class="rule-icon">额</view>
+    <view class="rule-copy">
+      <view class="rule-title">{{monthLabel}} · 额度预览</view>
+      <view class="rule-caption">这里设置的是展示和预警额度，不会阻止继续记账。</view>
+    </view>
+  </view>
+
+  <view class="total-row">
+    <view>
+      <text class="total-label">本月支出总预算</text>
+      <view class="total-value money-number">{{totalBudgetText}}</view>
+    </view>
+    <view class="set-count">{{setCountText}}</view>
+  </view>
+
+  <view class="budget-list">
+    <view
+      wx:for="{{items}}"
+      wx:key="key"
+      class="budget-card surface-card tone-{{item.tone}} {{item.isOver || item.invalid ? 'is-warning' : ''}}"
+    >
+      <view class="budget-top">
+        <view class="budget-identity">
+          <view class="budget-icon">{{item.icon}}</view>
+          <view>
+            <view class="budget-name">{{item.label}}</view>
+            <view class="budget-description">{{item.description}}</view>
+          </view>
+        </view>
+        <view class="spent-pill">本月已用 {{item.spentText}}</view>
+      </view>
+
+      <view class="input-wrap">
+        <text class="input-currency">¥</text>
+        <input
+          class="budget-input money-number"
+          type="digit"
+          maxlength="10"
+          placeholder="0"
+          placeholder-class="input-placeholder"
+          value="{{item.budgetInput}}"
+          data-index="{{index}}"
+          bindinput="onBudgetInput"
+        />
+        <text class="input-unit">元 / 月</text>
+      </view>
+
+      <view class="preview-row">
+        <view class="preview-copy {{item.isOver || item.invalid ? 'is-warning-text' : ''}}">
+          {{item.remainingText}}
+        </view>
+        <view class="preview-track">
+          <view class="preview-fill" style="width: {{item.progress}}%;"></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <button class="save-budget-button" bindtap="save">保存本月额度</button>
+  <view class="save-hint">保存后，预算看板会立即更新剩余额度。</view>
+</view>

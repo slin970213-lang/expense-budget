@@ -1,0 +1,102 @@
+<view class="record-page">
+  <view class="type-switch">
+    <button
+      class="type-option {{transactionType === 'expense' ? 'is-active is-expense' : ''}}"
+      data-type="expense"
+      bindtap="changeType"
+    >支出</button>
+    <button
+      class="type-option {{transactionType === 'income' ? 'is-active is-income' : ''}}"
+      data-type="income"
+      bindtap="changeType"
+    >收入</button>
+  </view>
+
+  <view class="amount-card surface-card">
+    <text class="field-kicker">金额</text>
+    <view class="amount-row">
+      <text class="currency">¥</text>
+      <input
+        class="amount-input money-number"
+        type="digit"
+        maxlength="12"
+        placeholder="0.00"
+        placeholder-class="amount-placeholder"
+        value="{{amount}}"
+        focus="{{!isEditing}}"
+        bindinput="onAmountInput"
+      />
+    </view>
+    <view class="amount-hint">
+      {{transactionType === 'expense' ? '保存后将自动计入所选支出板块' : '保存后将计入本月实际收入'}}
+    </view>
+  </view>
+
+  <view class="form-section-title">
+    <view>
+      <view class="section-title">{{transactionType === 'expense' ? '支出板块' : '收入类型'}}</view>
+      <view class="section-caption">
+        {{transactionType === 'expense' ? '这笔钱属于哪一项预算' : '这笔收入来自哪里'}}
+      </view>
+    </view>
+  </view>
+
+  <view class="category-grid">
+    <button
+      wx:for="{{categories}}"
+      wx:key="key"
+      class="category-card tone-{{item.tone}} {{item.selected ? 'is-selected' : ''}}"
+      data-key="{{item.key}}"
+      bindtap="chooseCategory"
+    >
+      <view class="category-icon">{{item.icon}}</view>
+      <view class="category-info">
+        <view class="category-name">{{item.label}}</view>
+        <view class="category-description">{{item.description}}</view>
+      </view>
+      <view wx:if="{{item.selected}}" class="category-check">✓</view>
+    </button>
+  </view>
+
+  <view class="details-card surface-card">
+    <picker mode="date" value="{{date}}" bindchange="onDateChange">
+      <view class="detail-row">
+        <view class="detail-label-wrap">
+          <view class="detail-icon">历</view>
+          <text class="detail-label">日期</text>
+        </view>
+        <view class="detail-value">{{date}} <text class="chevron">›</text></view>
+      </view>
+    </picker>
+
+    <view class="detail-divider"></view>
+
+    <view class="note-row">
+      <view class="detail-label-wrap">
+        <view class="detail-icon">注</view>
+        <text class="detail-label">备注</text>
+      </view>
+      <textarea
+        class="note-input"
+        placeholder="写点什么，方便以后回忆"
+        placeholder-class="note-placeholder"
+        maxlength="80"
+        auto-height
+        value="{{note}}"
+        bindinput="onNoteInput"
+      ></textarea>
+    </view>
+  </view>
+
+  <button
+    class="save-button {{transactionType === 'income' ? 'save-income' : ''}}"
+    disabled="{{saving}}"
+    bindtap="saveRecord"
+  >
+    {{isEditing ? '保存修改' : transactionType === 'income' ? '记下这笔收入' : '记下这笔支出'}}
+  </button>
+
+  <button wx:if="{{isEditing}}" class="delete-button" bindtap="deleteRecord">
+    删除这笔记录
+  </button>
+</view>

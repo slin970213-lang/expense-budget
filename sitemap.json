@@ -1,0 +1,9 @@
+{
+  "desc": "个人财务数据不参与微信索引",
+  "rules": [
+    {
+      "action": "disallow",
+      "page": "*"
+    }
+  ]
+}

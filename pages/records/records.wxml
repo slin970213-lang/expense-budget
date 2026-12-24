@@ -1,0 +1,88 @@
+<view class="page-shell records-page">
+  <view class="records-header">
+    <view>
+      <text class="eyebrow">TRANSACTIONS</text>
+      <view class="page-title">每一笔都有迹可循</view>
+    </view>
+    <view class="month-switcher">
+      <button class="month-arrow" data-offset="-1" bindtap="changeMonth" aria-label="上个月">‹</button>
+      <text class="month-text">{{monthLabel}}</text>
+      <button
+        class="month-arrow {{canGoNext ? '' : 'is-disabled'}}"
+        data-offset="1"
+        bindtap="changeMonth"
+        aria-label="下个月"
+      >›</button>
+    </view>
+  </view>
+
+  <view class="summary-card surface-card">
+    <view class="summary-item">
+      <text class="summary-label">本月收入</text>
+      <view class="summary-value income-value money-number">{{summary.incomeText}}</view>
+    </view>
+    <view class="summary-divider"></view>
+    <view class="summary-item">
+      <text class="summary-label">本月支出</text>
+      <view class="summary-value expense-value money-number">{{summary.expenseText}}</view>
+    </view>
+  </view>
+
+  <view class="filter-row">
+    <view class="filter-tabs">
+      <button
+        wx:for="{{filters}}"
+        wx:key="key"
+        class="filter-tab {{filter === item.key ? 'is-active' : ''}}"
+        data-filter="{{item.key}}"
+        bindtap="changeFilter"
+      >{{item.label}}</button>
+    </view>
+    <text class="count-text">{{countText}}</text>
+  </view>
+
+  <view wx:if="{{groups.length}}" class="record-groups">
+    <view wx:for="{{groups}}" wx:key="date" class="record-group">
+      <view class="date-heading">
+        <text>{{item.heading}}</text>
+        <view class="date-line"></view>
+      </view>
+
+      <view class="group-card surface-card">
+        <button
+          wx:for="{{item.items}}"
+          wx:for-item="record"
+          wx:key="id"
+          class="record-row"
+          data-id="{{record.id}}"
+          bindtap="editRecord"
+        >
+          <view class="record-icon tone-{{record.categoryTone}}">{{record.categoryIcon}}</view>
+          <view class="record-main">
+            <view class="record-category">{{record.categoryLabel}}</view>
+            <view class="record-note">{{record.noteText}}</view>
+          </view>
+          <view class="record-side">
+            <view class="record-amount money-number {{record.type === 'income' ? 'is-income' : 'is-expense'}}">
+              {{record.amountText}}
+            </view>
+            <view class="record-edit">编辑 ›</view>
+          </view>
+        </button>
+      </view>
+    </view>
+  </view>
+
+  <view wx:else class="empty-state">
+    <view class="empty-illustration">
+      <view class="empty-paper">
+        <view class="empty-line line-long"></view>
+        <view class="empty-line line-medium"></view>
+        <view class="empty-line line-short"></view>
+      </view>
+    </view>
+    <view class="empty-title">这个月还没有相关记录</view>
+    <view class="empty-caption">记下第一笔，预算和结余会自动更新</view>
+    <button class="empty-button" bindtap="addRecord">记一笔</button>
+  </view>
+</view>

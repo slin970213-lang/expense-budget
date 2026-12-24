@@ -67,7 +67,8 @@
     month: currentMonth(),
     filter: 'all',
     sheet: null,
-    draft: null
+    draft: null,
+    importDraft: null
   };
 
   function pad(value) {
@@ -119,6 +120,415 @@
     const [yuan, fraction = ''] = normalized.split('.');
     const total = Number(yuan) * 100 + Number((fraction + '00').slice(0, 2));
     return Number.isSafeInteger(total) ? total : null;
+  }
+
+  function normalizeHeader(value) {
+    return String(value == null ? '' : value)
+      .replace(/^\uFEFF/, '')
+      .replace(/[\s_（）()：:]/g, '')
+      .toLowerCase();
+  }
+
+  function hashText(value) {
+    let hash = 2166136261;
+    const text = String(value || '');
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16);
+  }
+
+  function decodeImportBuffer(buffer) {
+    const bytes = new Uint8Array(buffer);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder('utf-16le').decode(bytes).replace(/^\uFEFF/, '');
+    }
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder('utf-16be').decode(bytes).replace(/^\uFEFF/, '');
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '');
+    } catch (error) {
+      try {
+        return new TextDecoder('gb18030').decode(bytes).replace(/^\uFEFF/, '');
+      } catch (fallbackError) {
+        return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+      }
+    }
+  }
+
+  function detectDelimiter(text) {
+    const sample = text.split(/\r?\n/).slice(0, 60).join('\n');
+    const candidates = [',', '\t', ';'];
+    return candidates
+      .map((delimiter) => ({
+        delimiter,
+        count: sample.split(delimiter).length - 1
+      }))
+      .sort((a, b) => b.count - a.count)[0].delimiter;
+  }
+
+  function parseDelimited(text, delimiter) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+
+    for (let index = 0; index < text.length; index += 1) {
+      const character = text[index];
+      if (character === '"') {
+        if (inQuotes && text[index + 1] === '"') {
+          field += '"';
+          index += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (character === delimiter && !inQuotes) {
+        row.push(field.trim());
+        field = '';
+      } else if ((character === '\n' || character === '\r') && !inQuotes) {
+        if (character === '\r' && text[index + 1] === '\n') index += 1;
+        row.push(field.trim());
+        if (row.some((cell) => cell !== '')) rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += character;
+      }
+    }
+    row.push(field.trim());
+    if (row.some((cell) => cell !== '')) rows.push(row);
+    return rows;
+  }
+
+  function findHeaderRow(rows) {
+    const dateHints = [
+      '交易时间', '付款时间', '支付时间', '交易创建时间', '交易日期', '记账日期', '日期', 'date', 'time'
+    ];
+    const amountHints = ['金额', 'amount', '借方发生额', '贷方发生额'];
+    const contextHints = ['收/支', '收支', '交易对方', '商品', '备注', '交易单号', '交易号'];
+
+    for (let index = 0; index < Math.min(rows.length, 100); index += 1) {
+      const headers = rows[index].map(normalizeHeader);
+      const hasDate = headers.some((cell) => dateHints.some((hint) => cell === normalizeHeader(hint)));
+      const hasAmount = headers.some((cell) => amountHints.some((hint) => cell.includes(normalizeHeader(hint))));
+      const contextScore = headers.filter((cell) =>
+        contextHints.some((hint) => cell.includes(normalizeHeader(hint)))
+      ).length;
+      if (hasDate && hasAmount && contextScore >= 1) return index;
+    }
+    return -1;
+  }
+
+  function findColumnIndex(headers, candidates) {
+    const normalized = headers.map(normalizeHeader);
+    const wanted = candidates.map(normalizeHeader);
+    for (const candidate of wanted) {
+      const exact = normalized.indexOf(candidate);
+      if (exact >= 0) return exact;
+    }
+    for (const candidate of wanted) {
+      if (candidate.length < 3) continue;
+      const partial = normalized.findIndex((header) => header.includes(candidate));
+      if (partial >= 0) return partial;
+    }
+    return -1;
+  }
+
+  function parseImportAmount(value) {
+    let text = String(value == null ? '' : value).trim();
+    if (!text || /^[-—/]+$/.test(text)) return null;
+    const negative = /^\(.*\)$/.test(text) || text.startsWith('-');
+    text = text.replace(/[¥￥,，\s元]/g, '').replace(/^[+-]/, '').replace(/[()]/g, '');
+    const cents = parseYuanToCents(text);
+    if (cents == null) return null;
+    return negative ? -cents : cents;
+  }
+
+  function normalizeImportDate(value) {
+    const text = String(value == null ? '' : value).trim();
+    let match = text.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+    if (!match) match = text.match(/^(\d{4})(\d{2})(\d{2})/);
+    if (!match) return '';
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(year, month - 1, day);
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      return '';
+    }
+    return `${year}-${pad(month)}-${pad(day)}`;
+  }
+
+  function classifyImportDirection(value, signedAmount) {
+    const text = String(value == null ? '' : value).replace(/\s/g, '');
+    if (/不计收支|中性|非收支/.test(text)) return null;
+    if (/^[\/—\-]+$/.test(text)) return null;
+    if (/^(支|支取|借|借方)$/.test(text)) return 'expense';
+    if (/^(收|存入|贷|贷方)$/.test(text)) return 'income';
+    if (/支出|付款|消费|扣款|转出|借方|debit|expense|out/i.test(text)) return 'expense';
+    if (/收入|退款|收款|转入|入账|贷方|credit|income/i.test(text)) return 'income';
+    if (signedAmount < 0) return 'expense';
+    if (signedAmount > 0) return 'income';
+    return null;
+  }
+
+  function inferImportedCategory(type, context) {
+    const text = String(context || '');
+    if (type === 'expense') {
+      if (/房贷|贷款|还款|信用卡|花呗|借呗|白条|房租|租金/.test(text)) return 'repayment';
+      if (/12306|铁路|火车|高铁|机票|航空|酒店|宾馆|民宿|住宿|携程|飞猪|去哪儿|差旅|出差/.test(text)) {
+        return 'travel';
+      }
+      return 'daily';
+    }
+    if (/工资|薪酬|薪资|津贴|绩效/.test(text)) return 'salary';
+    if (/奖金|年终奖|奖励/.test(text)) return 'bonus';
+    if (/兼职|副业|稿费|外包|劳务/.test(text)) return 'sidejob';
+    return 'other_income';
+  }
+
+  function parseImportText(rawText) {
+    const text = String(rawText || '').replace(/^\uFEFF/, '');
+    if (!text.trim()) throw new Error('文件内容是空的');
+    const delimiter = detectDelimiter(text);
+    const table = parseDelimited(text, delimiter);
+    const headerRowIndex = findHeaderRow(table);
+    if (headerRowIndex < 0) {
+      throw new Error('没有识别到包含日期、金额和收支信息的表头');
+    }
+
+    const headers = table[headerRowIndex];
+    const dateIndex = findColumnIndex(headers, [
+      '付款时间', '交易时间', '支付时间', '交易创建时间', '交易日期', '记账日期', '日期', 'date', 'time'
+    ]);
+    const directionIndex = findColumnIndex(headers, [
+      '收/支', '收支', '收支类型', '借贷标志', '借贷方向', '资金方向', '方向', 'direction'
+    ]);
+    const amountIndex = findColumnIndex(headers, [
+      '金额(元)', '金额（元）', '交易金额(元)', '交易金额（元）', '交易金额',
+      '支付金额', '金额', 'amount', '人民币金额'
+    ]);
+    const debitIndex = findColumnIndex(headers, [
+      '支出金额', '借方发生额', '借方金额', '付款金额', 'debit'
+    ]);
+    const creditIndex = findColumnIndex(headers, [
+      '收入金额', '贷方发生额', '贷方金额', '收款金额', 'credit'
+    ]);
+    const statusIndex = findColumnIndex(headers, ['当前状态', '交易状态', '状态', 'status']);
+    const orderIndex = findColumnIndex(headers, [
+      '交易单号', '交易号', '商户单号', '商家订单号', '订单号', '流水号', 'orderid', 'transactionid'
+    ]);
+    const descriptionIndexes = [
+      '交易对方', '对方户名', '商户名称', '商品', '商品名称', '商品说明',
+      '摘要', '用途', '附言', '备注', 'merchant', 'description'
+    ]
+      .map((candidate) => findColumnIndex(headers, [candidate]))
+      .filter((index, position, list) => index >= 0 && list.indexOf(index) === position);
+
+    if (dateIndex < 0) throw new Error('账单中找不到日期列');
+    if (amountIndex < 0 && debitIndex < 0 && creditIndex < 0) {
+      throw new Error('账单中找不到金额列');
+    }
+
+    const existingHashes = new Set(
+      state.transactions.map((item) => item.importHash).filter(Boolean)
+    );
+    const seenHashes = new Set(existingHashes);
+    const rows = [];
+    let duplicateCount = 0;
+    let skippedCount = 0;
+
+    table.slice(headerRowIndex + 1).forEach((cells) => {
+      if (!cells.some((cell) => cell !== '')) return;
+      const date = normalizeImportDate(cells[dateIndex]);
+      if (!date) {
+        skippedCount += 1;
+        return;
+      }
+
+      const status = statusIndex >= 0 ? String(cells[statusIndex] || '') : '';
+      if (/交易关闭|已关闭|未支付|支付失败|交易失败|已撤销|已取消|处理中/.test(status)) {
+        skippedCount += 1;
+        return;
+      }
+
+      let signedAmount = amountIndex >= 0 ? parseImportAmount(cells[amountIndex]) : null;
+      let rawDirection = directionIndex >= 0 ? cells[directionIndex] : '';
+      let amount = signedAmount;
+      let type = signedAmount != null ? classifyImportDirection(rawDirection, signedAmount) : null;
+
+      if ((amount == null || amount === 0) && debitIndex >= 0) {
+        const debit = parseImportAmount(cells[debitIndex]);
+        if (debit) {
+          amount = Math.abs(debit);
+          type = 'expense';
+          rawDirection = '支出';
+          signedAmount = -amount;
+        }
+      }
+      if ((amount == null || amount === 0) && creditIndex >= 0) {
+        const credit = parseImportAmount(cells[creditIndex]);
+        if (credit) {
+          amount = Math.abs(credit);
+          type = 'income';
+          rawDirection = '收入';
+          signedAmount = amount;
+        }
+      }
+
+      const cents = amount == null ? null : Math.abs(amount);
+      if (!type || !cents) {
+        skippedCount += 1;
+        return;
+      }
+
+      const descriptions = descriptionIndexes
+        .map((index) => String(cells[index] || '').trim())
+        .filter((value, index, list) => value && value !== '/' && list.indexOf(value) === index);
+      const description = descriptions.join(' · ').slice(0, 80);
+      const context = `${rawDirection} ${description} ${status}`;
+      const category = inferImportedCategory(type, context);
+      const orderId = orderIndex >= 0 ? String(cells[orderIndex] || '').trim() : '';
+      const importHash = hashText(
+        [date, type, cents, orderId || description].join('|')
+      );
+
+      if (seenHashes.has(importHash)) {
+        duplicateCount += 1;
+        return;
+      }
+      seenHashes.add(importHash);
+
+      rows.push({
+        include: true,
+        date,
+        type,
+        category,
+        amount: cents,
+        note: description,
+        title: descriptions[0] || (type === 'income' ? '导入收入' : '导入支出'),
+        importHash
+      });
+    });
+
+    return {
+      rows,
+      duplicateCount,
+      skippedCount
+    };
+  }
+
+  function summarizeImportRows(rows) {
+    const included = rows.filter((row) => row.include);
+    return {
+      count: included.length,
+      expenseCents: included
+        .filter((row) => row.type === 'expense')
+        .reduce((sum, row) => sum + row.amount, 0),
+      incomeCents: included
+        .filter((row) => row.type === 'income')
+        .reduce((sum, row) => sum + row.amount, 0)
+    };
+  }
+
+  function updateImportDomSummary() {
+    if (!ui.importDraft) return;
+    const summary = summarizeImportRows(ui.importDraft.rows);
+    const count = document.querySelector('[data-import-included]');
+    const expense = document.querySelector('[data-import-expense]');
+    const income = document.querySelector('[data-import-income]');
+    const confirm = document.querySelector('[data-import-confirm]');
+    if (count) count.textContent = `${summary.count} 笔`;
+    if (expense) expense.textContent = formatMoney(summary.expenseCents);
+    if (income) income.textContent = formatMoney(summary.incomeCents);
+    if (confirm) {
+      confirm.disabled = summary.count === 0;
+      confirm.textContent = `确认导入 ${summary.count} 笔`;
+    }
+  }
+
+  async function importImportFile(file) {
+    try {
+      showToast('正在读取并识别账单…');
+      const buffer = await file.arrayBuffer();
+      const text = decodeImportBuffer(buffer);
+      const parsed = parseImportText(text);
+      if (!parsed.rows.length) {
+        const details = [];
+        if (parsed.duplicateCount) details.push(`重复 ${parsed.duplicateCount} 笔`);
+        if (parsed.skippedCount) details.push(`跳过 ${parsed.skippedCount} 行`);
+        showToast(`没有可导入的新记录${details.length ? `（${details.join('，')}）` : ''}`);
+        return;
+      }
+      ui.importDraft = {
+        fileName: file.name || '账单文件',
+        rows: parsed.rows,
+        duplicateCount: parsed.duplicateCount,
+        skippedCount: parsed.skippedCount
+      };
+      ui.sheet = 'import';
+      render();
+    } catch (error) {
+      showToast(error.message || '账单识别失败，请检查文件格式');
+    }
+  }
+
+  function downloadImportTemplate() {
+    const csv = [
+      '交易时间,收/支,金额(元),交易对方,商品,备注',
+      '2026-12-24 12:30:00,支出,28.50,餐厅,午餐,与同事午餐',
+      '2026-12-20 09:00:00,收入,8000,公司,工资,本月工资'
+    ].join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '收支预算本_导入模板.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast('已生成 CSV 导入模板');
+  }
+
+  function confirmImport() {
+    if (!ui.importDraft) return;
+    const rows = ui.importDraft.rows.filter((row) => row.include);
+    if (!rows.length) {
+      showToast('请至少选择一笔记录');
+      return;
+    }
+    const now = Date.now();
+    rows.forEach((row, index) => {
+      state.transactions.push({
+        id: `${createId()}_${index}`,
+        type: row.type,
+        category: categoryFor(row.type, row.category).key,
+        amount: row.amount,
+        date: row.date,
+        note: row.note,
+        importHash: row.importHash,
+        createdAt: now + index
+      });
+    });
+    saveState();
+    const latestMonth = rows
+      .map((row) => row.date.slice(0, 7))
+      .sort()
+      .slice(-1)[0];
+    ui.month = latestMonth;
+    ui.tab = 'records';
+    ui.filter = 'all';
+    ui.sheet = null;
+    ui.importDraft = null;
+    render({ scrollTop: true });
+    showToast(`已导入 ${rows.length} 笔，预算和结余已更新`);
   }
 
   function escapeHtml(value) {
@@ -181,6 +591,7 @@
           amount: Number(item.amount),
           date: item.date,
           note: String(item.note || '').slice(0, 80),
+          importHash: item.importHash ? String(item.importHash).slice(0, 32) : '',
           createdAt: Number(item.createdAt) || Date.now()
         }));
     }
@@ -501,6 +912,26 @@
           <span class="count-text">共 ${transactions.length} 笔</span>
         </div>
 
+        <div class="records-import-bar">
+          <button class="import-bill-button" data-action="pick-import">
+            <span class="import-bill-icon">↑</span>
+            <span>
+              <strong>导入账单</strong>
+              <small>微信 / 支付宝 / 银行 CSV</small>
+            </span>
+          </button>
+          <button class="template-download-button" data-action="download-template">
+            下载模板
+          </button>
+          <input
+            id="import-file-input"
+            class="file-input-hidden"
+            type="file"
+            accept=".csv,.tsv,.txt,text/csv,text/plain"
+            aria-label="选择账单文件"
+          >
+        </div>
+
         ${
           groups.length
             ? `<div class="record-groups">
@@ -762,6 +1193,121 @@
     `;
   }
 
+  function renderImportSheet() {
+    const draft = ui.importDraft;
+    if (!draft) return '';
+    const summary = summarizeImportRows(draft.rows);
+    const allIncluded = draft.rows.length > 0 && draft.rows.every((row) => row.include);
+    const ignored = [];
+    if (draft.duplicateCount) ignored.push(`重复 ${draft.duplicateCount} 笔`);
+    if (draft.skippedCount) ignored.push(`无效 ${draft.skippedCount} 行`);
+
+    return `
+      <div class="sheet-backdrop">
+        <section class="record-sheet import-sheet" role="dialog" aria-modal="true" aria-labelledby="import-sheet-title">
+          <div class="sheet-handle"></div>
+          <div class="sheet-heading">
+            <div>
+              <div class="eyebrow">IMPORT STATEMENT</div>
+              <h2 id="import-sheet-title">检查导入账单</h2>
+            </div>
+            <button class="sheet-close" data-action="close-sheet" aria-label="关闭">×</button>
+          </div>
+
+          <div class="import-file-name">${escapeHtml(draft.fileName)}</div>
+
+          <section class="import-summary">
+            <div class="import-summary-item">
+              <span>已选记录</span>
+              <strong data-import-included>${summary.count} 笔</strong>
+            </div>
+            <div class="import-summary-item">
+              <span>支出合计</span>
+              <strong class="is-expense" data-import-expense>${formatMoney(summary.expenseCents)}</strong>
+            </div>
+            <div class="import-summary-item">
+              <span>收入合计</span>
+              <strong class="is-income" data-import-income>${formatMoney(summary.incomeCents)}</strong>
+            </div>
+          </section>
+
+          <div class="import-note">
+            <span>已自动识别日期、金额和收支方向，并默认归类。请检查后再导入。</span>
+            ${ignored.length ? `<b>${ignored.join('，')}</b>` : ''}
+          </div>
+
+          <div class="import-toolbar">
+            <button class="import-select-all" data-action="import-toggle-all">
+              ${allIncluded ? '取消全选' : '全部选中'}
+            </button>
+            <span>共 ${draft.rows.length} 条可导入</span>
+          </div>
+
+          <div class="import-row-list">
+            ${draft.rows.map((row, index) => {
+              const categories = row.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+              const selectedCategory = categoryFor(row.type, row.category).key;
+              return `
+                <article class="import-row ${row.include ? '' : 'is-excluded'}" data-import-row="${index}">
+                  <label class="import-check">
+                    <input
+                      type="checkbox"
+                      data-import-toggle="${index}"
+                      ${row.include ? 'checked' : ''}
+                      aria-label="导入第 ${index + 1} 笔"
+                    >
+                    <span>${row.include ? '✓' : ''}</span>
+                  </label>
+                  <div class="import-row-content">
+                    <div class="import-row-head">
+                      <strong>${escapeHtml(row.title)}</strong>
+                      <b class="${row.type === 'income' ? 'is-income' : 'is-expense'}">
+                        ${row.type === 'income' ? '+' : '-'}${formatMoney(row.amount)}
+                      </b>
+                    </div>
+                    <div class="import-row-meta">
+                      <span>${row.date}</span>
+                      ${row.note && row.note !== row.title ? `<span>${escapeHtml(row.note)}</span>` : ''}
+                    </div>
+                    <div class="import-row-controls">
+                      <label>
+                        <span>类型</span>
+                        <select data-import-type="${index}" aria-label="第 ${index + 1} 笔收支类型">
+                          <option value="expense" ${row.type === 'expense' ? 'selected' : ''}>支出</option>
+                          <option value="income" ${row.type === 'income' ? 'selected' : ''}>收入</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>归类</span>
+                        <select data-import-category="${index}" aria-label="第 ${index + 1} 笔分类">
+                          ${categories.map((category) => `
+                            <option value="${category.key}" ${selectedCategory === category.key ? 'selected' : ''}>
+                              ${category.label}
+                            </option>
+                          `).join('')}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="import-actions">
+            <button class="import-cancel-button" data-action="close-sheet">取消</button>
+            <button
+              class="import-confirm-button"
+              data-action="confirm-import"
+              data-import-confirm
+              ${summary.count === 0 ? 'disabled' : ''}
+            >确认导入 ${summary.count} 笔</button>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
   function renderBottomNav() {
     const link = (tab, icon, label) => `
       <button class="nav-item ${ui.tab === tab ? 'is-active' : ''}" data-action="switch-tab" data-tab="${tab}">
@@ -793,15 +1339,26 @@
         ${content}
         ${renderBottomNav()}
         ${ui.sheet === 'record' ? renderRecordSheet() : ''}
+        ${ui.sheet === 'import' ? renderImportSheet() : ''}
       </div>
     `;
-    document.body.classList.toggle('sheet-open', ui.sheet === 'record');
+    document.body.classList.toggle('sheet-open', Boolean(ui.sheet));
 
     if (options.scrollTop) {
       window.scrollTo(0, 0);
     } else if (!options.scrollTop) {
       requestAnimationFrame(() => window.scrollTo(0, scrollY));
     }
+  }
+
+  function renderSheetKeepingScroll() {
+    const sheet = document.querySelector('.record-sheet');
+    const scrollTop = sheet ? sheet.scrollTop : 0;
+    render();
+    requestAnimationFrame(() => {
+      const nextSheet = document.querySelector('.record-sheet');
+      if (nextSheet) nextSheet.scrollTop = scrollTop;
+    });
   }
 
   function showToast(message) {
@@ -828,9 +1385,11 @@
           ? todayString()
           : `${ui.month}-01`,
       note: existing ? existing.note : '',
+      importHash: existing ? existing.importHash || '' : '',
       createdAt: existing ? existing.createdAt : 0
     };
     ui.sheet = 'record';
+    ui.importDraft = null;
     render();
     if (!existing) {
       requestAnimationFrame(() => {
@@ -843,6 +1402,7 @@
   function closeSheet() {
     ui.sheet = null;
     ui.draft = null;
+    ui.importDraft = null;
     render();
   }
 
@@ -859,6 +1419,7 @@
       return;
     }
     const category = categoryFor(draft.type, draft.category);
+    const existing = state.transactions.find((item) => item.id === draft.id);
     const record = {
       id: draft.id || createId(),
       type: draft.type,
@@ -866,6 +1427,7 @@
       amount: cents,
       date: draft.date,
       note: String(draft.note || '').trim().slice(0, 80),
+      importHash: existing ? existing.importHash || '' : draft.importHash || '',
       createdAt: draft.createdAt || Date.now()
     };
     const index = state.transactions.findIndex((item) => item.id === record.id);
@@ -965,6 +1527,7 @@
       ui.tab = target.dataset.tab;
       ui.sheet = null;
       ui.draft = null;
+      ui.importDraft = null;
       render({ scrollTop: true });
     } else if (action === 'open-record') {
       openRecord({
@@ -988,6 +1551,20 @@
     } else if (action === 'set-filter') {
       ui.filter = target.dataset.filter;
       render();
+    } else if (action === 'pick-import') {
+      const input = document.querySelector('#import-file-input');
+      if (input) input.click();
+    } else if (action === 'download-template') {
+      downloadImportTemplate();
+    } else if (action === 'import-toggle-all') {
+      if (!ui.importDraft) return;
+      const shouldInclude = !ui.importDraft.rows.every((row) => row.include);
+      ui.importDraft.rows.forEach((row) => {
+        row.include = shouldInclude;
+      });
+      renderSheetKeepingScroll();
+    } else if (action === 'confirm-import') {
+      confirmImport();
     }
   });
 
@@ -1004,8 +1581,47 @@
   });
 
   document.addEventListener('change', (event) => {
-    if (event.target.id === 'record-date' && ui.draft) {
-      ui.draft.date = event.target.value;
+    const target = event.target;
+    if (target.id === 'record-date' && ui.draft) {
+      ui.draft.date = target.value;
+      return;
+    }
+    if (target.id === 'import-file-input') {
+      const file = target.files && target.files[0];
+      target.value = '';
+      if (file) importImportFile(file);
+      return;
+    }
+    if (!ui.importDraft) return;
+
+    if ('importToggle' in target.dataset) {
+      const index = Number(target.dataset.importToggle);
+      const row = ui.importDraft.rows[index];
+      if (!row) return;
+      row.include = target.checked;
+      const rowNode = target.closest('.import-row');
+      if (rowNode) {
+        rowNode.classList.toggle('is-excluded', !row.include);
+        const mark = rowNode.querySelector('.import-check span');
+        if (mark) mark.textContent = row.include ? '✓' : '';
+      }
+      updateImportDomSummary();
+      return;
+    }
+    if ('importType' in target.dataset) {
+      const index = Number(target.dataset.importType);
+      const row = ui.importDraft.rows[index];
+      if (!row) return;
+      row.type = target.value === 'income' ? 'income' : 'expense';
+      row.category = (row.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES)[0].key;
+      renderSheetKeepingScroll();
+      return;
+    }
+    if ('importCategory' in target.dataset) {
+      const index = Number(target.dataset.importCategory);
+      const row = ui.importDraft.rows[index];
+      if (!row) return;
+      row.category = categoryFor(row.type, target.value).key;
     }
   });
 
